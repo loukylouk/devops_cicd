@@ -1,0 +1,70 @@
+stages:
+  - Tests
+  - Build
+  - Deploy
+
+Smoke-Tests-Infra:
+  image:
+    name: alpine-executor:local
+    pull_policy: if-not-present
+  only:
+    refs:
+      - deploy-python-app
+  stage: Tests
+  script:
+    - export ANSIBLE_FORCE_COLOR=true
+    - ansible-playbook devops/smoke-tests/smoke-tests-infra.yaml
+  tags:
+    - deployer-dind
+  retry: 2
+
+Unit-Tests-App:
+  image:
+    name: alpine-executor:local
+    pull_policy: if-not-present
+  only:
+    refs:
+      - deploy-python-app
+  stage: Tests
+  script:
+    - apk --no-cache add python3 gcc python3-dev musl-dev linux-headers
+    - python -m venv myenv
+    - source myenv/bin/activate
+    - pip install pytest flask py-cpuinfo psutil
+    - python -m pytest src/app/tests/
+    - deactivate
+  tags:
+    - deployer-dind
+  retry: 2
+
+Build:
+  image:
+    name: alpine-executor:local
+    pull_policy: if-not-present
+  only:
+    refs:
+      - deploy-python-app
+  stage: Build
+  script:
+    - docker build --no-cache -t python-app:local -f devops/Dockerfile .
+  tags:
+    - deployer-dind
+  retry: 2
+
+Deploy:
+  image:
+    name: alpine-executor:local
+    pull_policy: if-not-present
+  only:
+    refs:
+      - deploy-python-app
+  stage: Deploy
+  script:
+    - docker_digest=$(docker inspect python-app:local | jq -r .[].Id)
+    - sed -i "s/<docker-digest>/${docker_digest}/g" ./devops/helmchart/values.yaml
+    - kind load docker-image python-app:local --name kind
+    - helm status pythonapp -n pythonapp || true
+    - helm upgrade --install pythonapp ./devops/helmchart/ --namespace pythonapp --create-namespace --atomic
+  tags:
+    - deployer-dind
+  retry: 2

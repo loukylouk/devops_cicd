@@ -1,0 +1,30 @@
+---
+- name: Smoke Tests Infra
+  hosts: localhost
+  gather_facts: no
+  remote_user: root
+  vars:
+    container_names:
+      haproxy: 80
+      kind-control-plane: 34141
+
+  tasks:
+    - name: Check ports are listening on containers
+      command: "echo >/dev/tcp/$(docker inspect {{ item.key }} | jq -r .[].NetworkSettings.Networks.InfraGateway.IPAddress)/{{ item.value }}"
+      register: container_info
+      loop: "{{ container_names | dict2items }}"
+      loop_control:
+        label: "{{ item.key }}"
+      failed_when: container_info.rc != 0
+
+    - name: Get worker nodes using kubectl
+      command: "kubectl get nodes -l '!node-role.kubernetes.io/control-plane' -o json"
+      register: worker_nodes_info
+
+    - debug:
+        msg: "Worker node names: {{ worker_nodes_info.stdout | from_json | json_query('items[*].metadata.name') }}"
+
+    - name: Fail if there are no worker nodes
+      fail:
+        msg: "Kubernetes does not have any worker nodes."
+      when: worker_nodes_info.stdout | from_json | json_query('items | length') == 0
